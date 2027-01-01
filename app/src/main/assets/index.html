@@ -1,0 +1,87 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;overflow:hidden;background:#000;color:#aef;font:15px sans-serif;height:100vh}
+video{position:fixed;width:100%;height:100%;object-fit:cover;transition:transform 2s}
+.mon,#map{position:fixed;width:230px;height:150px;background:#04a9f433;border:2px solid #5de1ff;border-radius:14px;box-shadow:0 0 25px #29c5ff;padding:10px;overflow:hidden;box-sizing:border-box}
+#map{width:300px;height:200px;padding:4px;right:16px;bottom:16px;background:repeating-linear-gradient(0deg,#5de1ff55 0 2px,#04a9f422 2px 30px),repeating-linear-gradient(90deg,#5de1ff55 0 2px,transparent 2px 44px)}
+#say{position:fixed;top:12px;width:100%;text-align:center;text-shadow:0 0 8px #000}
+#dot{position:fixed;width:26px;height:26px;margin:-13px;border:3px solid #fff;border-radius:50%}
+#scan{position:fixed;width:100%;height:6px;background:#5de1ff;box-shadow:0 0 30px 12px #29c5ff;top:-40px}
+#scan.on{animation:s 1.5s 3}@keyframes s{to{top:100%}}
+body.fly video{transform:scale(1.6)}
+#fly{position:fixed;inset:-50%;display:none;background:repeating-conic-gradient(transparent 0 7deg,#dff6 7.3deg,transparent 8deg);mask:radial-gradient(transparent 20%,#000 45%);-webkit-mask:radial-gradient(transparent 20%,#000 45%)}
+.fly #fly{display:block;animation:z .25s linear infinite}@keyframes z{to{transform:scale(1.2)}}
+button{position:fixed;left:12px;bottom:12px;background:#0369;color:#fff;border:1px solid #5de1ff;border-radius:10px;padding:8px}
+[hidden]{display:none}
+</style>
+<video id="v" autoplay muted playsinline></video><div id="fly"></div><div id="scan"></div><div id="map" hidden>Map</div>
+<div id="say">Say: "Jarvis, give me monitors"</div><div id="dot" hidden></div><button onclick="setKey()">AI key</button><button style="left:90px" onclick="mapKey()">Maps key</button>
+<script type="module">
+const $=i=>document.getElementById(i),v=$('v');let held=null,ox=0,oy=0,tip=null,lifted=null;
+const reply=t=>{$('say').textContent=t;window.Android?.say(t)};
+window.setKey=()=>{const box=document.createElement('input');box.type='password';box.placeholder='Paste key, then press Enter';box.style='position:fixed;left:12px;bottom:60px';document.body.append(box);box.focus();box.onchange=()=>{localStorage.setItem('key',box.value.trim());box.remove();reply('Key saved.')}};
+window.mapKey=()=>{const box=document.createElement('input');box.type='password';box.placeholder='Paste Maps key, press Enter';box.style='position:fixed;left:12px;bottom:60px';document.body.append(box);box.focus();box.onchange=()=>{localStorage.setItem('maps',box.value.trim());box.remove();reply('Maps key saved.')}};
+function showMap(){const key=localStorage.getItem('maps'),m=$('map');m.hidden=false;if(!key)return reply('Add a Maps key first.');
+ navigator.geolocation.getCurrentPosition(p=>{const f=document.createElement('iframe');f.style='width:100%;height:100%;border:0';f.referrerPolicy='origin';
+  f.src=`https://www.google.com/maps/embed/v1/view?key=${encodeURIComponent(key)}&center=${p.coords.latitude},${p.coords.longitude}&zoom=16`;m.replaceChildren(f);reply('Here is your area.')},()=>reply('I cannot get your location.'))}
+let seg=null,flying=false;
+async function cam(mode){v.srcObject?.getTracks().forEach(x=>x.stop());v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:640,height:480}});await v.play()}
+async function flyMe(){if(flying)return;flying=true;
+ try{await cam('user');reply('Scanning you.');$('scan').classList.add('on');
+  if(!seg){const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',{FilesetResolver,ImageSegmenter}=await import(base+'/vision_bundle.mjs');
+   seg=await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite'},runningMode:'VIDEO',outputConfidenceMasks:true,outputCategoryMask:false})}
+  await new Promise(r=>setTimeout(r,3000));$('scan').classList.remove('on');reply('Flying. Move to come down.');
+  const c=document.createElement('canvas'),p=document.createElement('canvas'),g=c.getContext('2d'),pg=p.getContext('2d');
+  c.width=innerWidth;c.height=innerHeight;c.style='position:fixed;left:0;top:0';document.body.append(c);
+  let start=null,lift=0,down=false,began=performance.now();
+  await new Promise((done,fail)=>(function draw(){try{
+   const W=p.width=v.videoWidth,H=p.height=v.videoHeight,now=performance.now();pg.drawImage(v,0,0);const img=pg.getImageData(0,0,W,H);
+   let cx=0,cy=0,n=0;
+   seg.segmentForVideo(v,now,res=>{const m=res.confidenceMasks[0].getAsFloat32Array();for(let i=0;i<m.length;i++){const on=m[i]>.5;img.data[i*4+3]=on?255:0;if(on){cx+=i%W;cy+=i/W|0;n++}}});
+   pg.putImageData(img,0,0);
+   if(n&&now-began>1000){const at=[cx/n/W,cy/n/H];start??=at;if(Math.hypot(at[0]-start[0],at[1]-start[1])>.08)down=true}
+   lift+=((down?0:c.height*.35)-lift)*.04;
+   const sky=g.createLinearGradient(0,0,0,c.height);sky.addColorStop(0,'#0b2a6b');sky.addColorStop(1,'#9fe4ff');g.fillStyle=sky;g.fillRect(0,0,c.width,c.height);
+   g.fillStyle='#fff8';for(let i=0;i<8;i++){g.beginPath();g.ellipse((i*190+now/5)%(c.width+200)-100,(i*97)%c.height,70,18,0,0,7);g.fill()}
+   const k=c.height/H;g.save();g.translate(c.width/2,-lift+(down?0:Math.sin(now/300)*8));g.scale(-k,k);g.drawImage(p,-W/2,0);g.restore();
+   down&&lift<4?done():requestAnimationFrame(draw)}catch(e){fail(e)}})());
+  c.remove();reply('You landed.')
+ }catch{document.querySelectorAll('canvas').forEach(x=>x.remove());reply('I could not start flight mode.')}
+ $('scan').classList.remove('on');await cam('environment').catch(()=>{});flying=false}
+function monitors(){['Weather: pretend sunny','Power: 100%','Messages<br>'+'Suit system ready<br>'.repeat(20)].forEach((t,i)=>{const d=document.createElement('div');d.className='mon';d.innerHTML=t;d.style.left=20+i*250+'px';d.style.top='60px';document.body.append(d)})}
+window.heard=async text=>{const t=text.toLowerCase();$('say').textContent=text;
+ if(/fly k|fly cart|kart/.test(t)){flyMe();return}
+ const app=t.match(/^(?:jarvis )?open (.+)/);
+ if(t.includes('bluetooth')){reply('Opening Bluetooth settings.');window.Android?.bluetooth()}
+ else if(app)reply(window.Android?.open(app[1])?'Opening '+app[1]:'I cannot find that app.')
+ else if(t.includes('drop')){lifted?.remove();lifted=null;reply('Dropped.')}
+ else if(t.includes('lift')){if(!tip)return reply('Point at it first.');
+  lifted?.remove();lifted=document.createElement('canvas');lifted.width=lifted.height=180;
+  const k=Math.max(innerWidth/v.videoWidth,innerHeight/v.videoHeight),s=180/k;
+  lifted.getContext('2d').drawImage(v,tip.vx-s/2,tip.vy-s/2,s,s,0,0,180,180);
+  lifted.style='position:fixed;border-radius:50%;box-shadow:0 0 35px #5de1ff;pointer-events:none';
+  lifted.style.left=tip.x-90+'px';lifted.style.top=tip.y-150+'px';document.body.append(lifted);reply('Lifting it, sir.')}
+ else if(t.includes('monitor')){document.querySelectorAll('.mon').forEach(m=>m.remove());if(!/close|remove|hide/.test(t))monitors();reply('Done, sir.')}
+ else if(t.includes('time'))reply('It is '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))
+ else if(t.includes('map')){if(/close|hide/.test(t)){$('map').hidden=true;reply('Map closed.')}else showMap()}
+ else if(t.includes('scan')){const s=$('scan');s.classList.remove('on');void s.offsetWidth;s.classList.add('on');reply('Scanning. Pretend result: all clear.')}
+ else if(t.includes('scroll')){document.querySelectorAll('.mon').forEach(m=>m.scrollBy({top:t.includes('up')?-80:80,behavior:'smooth'}))}
+ else if(/land|stop/.test(t)){document.body.classList.remove('fly');reply('Landing.')}
+ else if(t.includes('fly')){document.body.classList.add('fly');reply('Thrusters on.')}
+ else if(t.includes('jarvis')){const key=localStorage.getItem('key');if(!key)return reply('Add an AI key first.');
+  try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:'You are Jarvis. Answer in two short sentences: '+text}]}]})});
+  reply((await r.json()).candidates[0].content.parts[0].text)}catch{reply('I could not reach the AI.')}}};
+try{
+ v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});await v.play();
+ const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+ const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
+ const hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:1});
+ (function loop(){if(v.paused||v.readyState<2||v.srcObject.getVideoTracks()[0].getSettings().facingMode==='user')return requestAnimationFrame(loop);const h=hands.detectForVideo(v,performance.now()).landmarks[0];$('dot').hidden=!h;
+  if(h){const k=Math.max(innerWidth/v.videoWidth,innerHeight/v.videoHeight),w=v.videoWidth*k,hh=v.videoHeight*k,x=(innerWidth-w)/2+h[8].x*w,y=(innerHeight-hh)/2+h[8].y*hh,pinch=Math.hypot(h[4].x-h[8].x,h[4].y-h[8].y)<.06;
+   tip={x,y,vx:h[8].x*v.videoWidth,vy:h[8].y*v.videoHeight};if(lifted){lifted.style.left=x-90+'px';lifted.style.top=y-150+'px'}
+   $('dot').style.cssText=`left:${x}px;top:${y}px;background:${pinch?'#5de1ff':'transparent'}`;
+   if(pinch&&!held){held=document.elementsFromPoint(x,y).find(e=>e.classList.contains('mon'));if(held){ox=x-held.offsetLeft;oy=y-held.offsetTop}}
+   if(!pinch)held=null;if(held){held.style.left=x-ox+'px';held.style.top=y-oy+'px'}}else{held=null;tip=null}
+  requestAnimationFrame(loop)})();
+}catch(e){reply('Camera or hand tracking could not start. Check internet and permissions.')}
+</script>
